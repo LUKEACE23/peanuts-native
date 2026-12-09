@@ -364,6 +364,21 @@ EXPECTED = {
     # PEANUTS: Hades II and Tiebreak on the 0.1.10 release list (2026-12-02)
     '0100A00019DE0000': ('Hades II', 'limit', '-', 'own,60,45,40,30,20', 'own,90,60,45,40,30,20', 'own,120,90,60,45,40,30,20', '-', 'high'),
     '010008301AA96000': ('Tiebreak: Official Game of the ATP and WTA', 'limit', '-', 'own,60,45,40,30,20', 'own,90,60,45,40,30,20', 'own,120,90,60,45,40,30,20', '-', 'high'),
+    # PEANUTS: fourteen games on the 0.2.0 release list (2026-12-09)
+    '010008C00B2F2000': ('Steven Universe: Save the Light', 'limit', '-', 'own,60,30', 'own,90,60,30', 'own,120,90,60,30', '-', 'high'),
+    '010012301932A000': ('Melatonin', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '010032B01C6F2000': ('Dreadout 2', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '01003DC0144B6000': ('Outer Wilds', 'limit', '-', 'own,60,40,30', 'own,60,40,30', 'own,60,40,30', '-', '-'),
+    '0100599012F08000': ('Steven Universe: Unleash the Light', 'limit', '-', 'own,60,30', 'own,90,60,30', 'own,120,90,60,30', '-', 'high'),
+    '010073700E412000': ('Doraemon Story of Seasons', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '010089D018D18000': ('We Love Katamari REROLL + Royal Reverie', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '01009B50139A8000': ('Doraemon Story of Seasons - Friends of the Great Kingdom', 'limit', '-', 'own,60,30', 'own,60,30', 'own,60,30', '-', '-'),
+    '0100BDF0197C8000': ('Once Upon a Katamari', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '0100D2D009028000': ('INSIDE', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '0100D7000C2C6000': ('Katamari Damacy REROLL', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '0100DA801624E000': ('TUNIC', 'limit', '-', 'own,60,45,40,30,20', 'own,60,45,40,30,20', 'own,60,45,40,30,20', '-', '-'),
+    '0100DBF01000A000': ('Burnout Paradise Remastered', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
+    '0100ED400EEC2000': ('Story of Seasons: Friends of Mineral Town', 'target', '-', 'own,60,30,20,15', 'own,60,30,20,15', 'own,60,30,20,15', '60', '-'),
 }
 
 if __name__ == '__main__':
