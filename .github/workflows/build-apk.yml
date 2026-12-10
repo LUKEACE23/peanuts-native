@@ -46,7 +46,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug -PnxPackStage="$RUNNER_TEMP/stage"
+          ./gradlew assembleDebug -PnxPackStage="$RUNNER_TEMP/stage/stage"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
