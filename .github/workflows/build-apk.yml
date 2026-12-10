@@ -50,9 +50,9 @@ jobs:
           JAVA_TOOL_OPTIONS: "-Xmx10g -XX:+UseParallelGC"
         run: |
           chmod +x gradlew
-          ./gradlew apk --no-daemon -Dorg.gradle.jvmargs="-Xmx10g -XX:+UseParallelGC" -Pandroid.injected.build.abi=arm64-v8a -PnxApp=a12 -PnxPackStage="$RUNNER_TEMP/stage/stage"
+          ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx10g -XX:+UseParallelGC" -Pandroid.injected.build.abi=arm64-v8a -PnxApp=a12 -PnxPackStage="$RUNNER_TEMP/stage/stage"
           mkdir -p "$RUNNER_TEMP/final-apk"
-          find .. -path "*/outputs/apk/release/*.apk" -o -path "*/out/*.apk" | xargs -I {} cp -v {} "$RUNNER_TEMP/final-apk/"
+          find .. -name "*.apk" ! -path "*/intermediates/*" -exec cp -v {} "$RUNNER_TEMP/final-apk/" \;
           ls -lh "$RUNNER_TEMP/final-apk/"
 
       - name: Upload APK Artifact
