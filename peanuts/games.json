@@ -168,7 +168,9 @@
     "0100BDF0197C8000",
     "0100D2D009028000",
     "0100DA801624E000",
-    "0100DBF01000A000"
+    "0100DBF01000A000",
+    "010038B015560000",
+    "0100B36008F90000"
   ],
   "games": [
     {
@@ -1252,6 +1254,36 @@
       "note": "dm/games/0100B8A026F14000/README.md"
     },
     {
+      "title_id": "010038B015560000",
+      "name": "FINAL FANTASY TACTICS - The Ivalice Chronicles",
+      "profile_name": "FINAL FANTASY TACTICS - The Ivalice Chronicles",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.5.0"
+        },
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.4.0"
+        },
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.2.0"
+        }
+      ],
+      "readme_update": "1.2.0, 1.4.0, 1.5.0",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/010038B015560000/game.tsv",
+      "note": "dm/games/010038B015560000/README.md"
+    },
+    {
       "title_id": "0100EB100AB42000",
       "name": "FINAL FANTASY XII THE ZODIAC AGE",
       "profile_name": "FINAL FANTASY XII THE ZODIAC AGE",
@@ -1472,6 +1504,26 @@
       "aka": [],
       "profile": "dm/games/01002B00111A2000/game.tsv",
       "note": "dm/games/01002B00111A2000/README.md"
+    },
+    {
+      "title_id": "0100B36008F90000",
+      "name": "INAZUMA ELEVEN: Victory Road",
+      "profile_name": "INAZUMA ELEVEN: Victory Road",
+      "builds": [
+        {
+          "version": "v1048576",
+          "number": 1048576,
+          "display": "7.0.0"
+        }
+      ],
+      "readme_update": "7.0.0",
+      "package": "v1048576",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "dm/games/0100B36008F90000/game.tsv",
+      "note": "dm/games/0100B36008F90000/README.md"
     },
     {
       "title_id": "0100D2D009028000",
