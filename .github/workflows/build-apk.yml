@@ -38,7 +38,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: |
           mkdir -p "$RUNNER_TEMP/stage"
-          zsh android/ondevice/build.sh "$RUNNER_TEMP/stage" all
+          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all
 
       - name: Build Android APK
         working-directory: android/app
