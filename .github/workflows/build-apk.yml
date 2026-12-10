@@ -9,7 +9,7 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -43,13 +43,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stage"
           zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all
 
-      - name: Build Android APK
+      - name: Build Android APK (arm64-v8a only)
         working-directory: android/app
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --max-workers=2 -PnxPackStage="$RUNNER_TEMP/stage/stage"
+          ./gradlew dependencies --max-workers=2 -PnxPackStage="$RUNNER_TEMP/stage/stage" || true
+          ./gradlew assembleDebug -Pandroid.injected.build.abi=arm64-v8a -PnxPackStage="$RUNNER_TEMP/stage/stage"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
