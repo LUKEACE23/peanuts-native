@@ -40,7 +40,7 @@ jobs:
           JAVA_TOOL_OPTIONS: "-Xmx10g -XX:+UseParallelGC"
         run: |
           chmod +x gradlew
-          ./gradlew apk --no-daemon -Dorg.gradle.jvmargs="-Xmx10g -XX:+UseParallelGC" -PnxApp=a12
+          ./gradlew apk --no-daemon -Dorg.gradle.jvmargs="-Xmx10g -XX:+UseParallelGC" -PnxApp=a12 -PnxPackEngine=fake
           ls -lh out/
 
       - name: Upload APK Artifact
