@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Slim Android APK
 
 on:
   workflow_dispatch:
@@ -9,12 +9,9 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install build tools (zsh, ninja)
-        run: sudo apt-get update && sudo apt-get install -y zsh ninja-build
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -36,25 +33,18 @@ jobs:
           python-version: '3.14'
       - run: python -m pip install fonttools
 
-      - name: Build on-device native stage
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
-        run: |
-          mkdir -p "$RUNNER_TEMP/stage"
-          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/stage" all
-
-      - name: Build signed Android APK
+      - name: Build slim signed Android APK (arm64-v8a)
         working-directory: android/app
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
           JAVA_TOOL_OPTIONS: "-Xmx10g -XX:+UseParallelGC"
         run: |
           chmod +x gradlew
-          ./gradlew apk --no-daemon -Dorg.gradle.jvmargs="-Xmx10g -XX:+UseParallelGC" -PnxApp=a12 -PnxPackStage="$RUNNER_TEMP/stage/stage"
-          ls -lh out/ build/outputs/apk/release/
+          ./gradlew apk --no-daemon -Dorg.gradle.jvmargs="-Xmx10g -XX:+UseParallelGC" -PnxApp=a12
+          ls -lh out/
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: peanuts-native-android12-apk
+          name: peanuts-native-android12-slim-apk
           path: android/app/out/nxnative-android-a12.apk
