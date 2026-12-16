@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - android12-fix
+      - zerofg-test
 
 jobs:
   build-apk:

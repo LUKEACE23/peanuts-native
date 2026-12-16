@@ -127,6 +127,25 @@ if(NX_LSFG)
   list(APPEND GFX_C ${LSFG_C})
 endif()
 
+# PEANUTS: ZeroFG frame generation (https://github.com/ZeroFGLabs/ZeroFG, Apache-2.0 OR GPL-2.0-or-later: used here under Apache-2.0, which GPL-3.0-or-later takes in).
+# No Lossless.dll needed. Vendor it as dm/third_party/ZeroFG (a copy of the v1.3.0 tag), or point -DNX_ZEROFG_DIR at one. It borrows the pacer of NX_LSFG, so that stays ON.
+# -DNX_ZEROFG=OFF leaves it out (vka_framegen.c then keeps LSFG only). Add ZeroFG's ATTRIBUTION.md notice to android/NOTICE.md when it ships.
+option(NX_ZEROFG "ZeroFG frame generation backend" ON)
+set(NX_ZEROFG_DIR ${TP}/ZeroFG CACHE PATH "a ZeroFG source tree")
+if(NX_ZEROFG AND NOT EXISTS ${NX_ZEROFG_DIR}/CMakeLists.txt)
+  message(WARNING "NX_ZEROFG: no ZeroFG at ${NX_ZEROFG_DIR} (copy the v1.3.0 tag there, or set NX_ZEROFG_DIR): building without it")
+  set(NX_ZEROFG OFF)
+endif()
+if(NX_ZEROFG AND NOT NX_LSFG)
+  message(FATAL_ERROR "NX_ZEROFG needs NX_LSFG=ON (it uses lsfg_pacer)")
+endif()
+if(NX_ZEROFG)
+  enable_language(CXX)
+  set(ZEROFG_VULKAN_HEADERS_DIR ${TP}/vulkan-headers/include CACHE PATH "" FORCE)   # the replay's own headers, not the NDK's
+  add_subdirectory(${NX_ZEROFG_DIR} ${CMAKE_CURRENT_BINARY_DIR}/zerofg EXCLUDE_FROM_ALL)
+  list(APPEND GFX_C ${GFX}/vk_android/zfg/vka_zfg.cpp)
+endif()
+
 # libvpx (VP8 / VP9 movies), as the Makefile builds it: its arm64 configuration is plain NEON C
 file(GLOB_RECURSE VPX_C CONFIGURE_DEPENDS ${TP}/libvpx/*.c)
 add_library(vpx STATIC ${VPX_C})
@@ -167,7 +186,7 @@ function(nxhost_add tgt game)
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)   # PEANUTS: link with the C++ driver so libc++ comes in (the host is C)
   target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${NX_COOP_VENDOR_DIR})
   # DM_NUP_ZSTD: compressed files of a NUP container are decompressed with zstddec (dm/host/nup_image.h)
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG> $<$<BOOL:${NX_ZEROFG}>:NX_ZEROFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
@@ -176,6 +195,10 @@ function(nxhost_add tgt game)
   set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
   target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
+  if(NX_ZEROFG)
+    target_link_libraries(${tgt} PRIVATE zerofg::zerofg)
+    target_include_directories(${tgt} PRIVATE ${GFX}/vk_android)   # PEANUTS: zfg/vka_zfg.h
+  endif()
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
 endfunction()
 
@@ -199,12 +222,16 @@ function(nxhost_add_generic tgt)
   target_link_libraries(${tgt} PRIVATE peanuts_rt)
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)
   target_include_directories(${tgt} PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${NX_COOP_VENDOR_DIR})   # (the co-op module, as the per-title hosts)
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG> $<$<BOOL:${NX_ZEROFG}>:NX_ZEROFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
   file(GLOB VKA_C ${GFX}/vk_android/*.c)
   set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
   target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
+  if(NX_ZEROFG)
+    target_link_libraries(${tgt} PRIVATE zerofg::zerofg)
+    target_include_directories(${tgt} PRIVATE ${GFX}/vk_android)   # PEANUTS: zfg/vka_zfg.h
+  endif()
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)
 endfunction()
 

@@ -73,6 +73,27 @@ static struct {
     double out_period, longer_since;   // the output period the window's frame rate is set for, and since when a longer one is wanted
 } F;
 
+#ifdef NX_ZEROFG
+// PEANUTS: the ZeroFG backend (zfg/vka_zfg.h). DM_FG_BACKEND=zerofg|lsfg; unset: ZeroFG when no Lossless.dll was given (DM_LSFG_DLL), else LSFG as before.
+// The pacer (lsfg_pacer, vka_fg_pace.h) and the present side are shared: only the picture work differs.
+#include "zfg/vka_zfg.h"
+enum { ZRING = 3, ZCTX = 8 };   // real frames kept (the frames in flight read pairs of them); engine contexts (ngen + 2 at least; 8, the most, so frames in flight rarely share one)
+static struct { vka_zfg *z; vka_img *ring[ZRING]; VkImageView ring_view[ZRING]; uint32_t cnext; int cslot[ZCTX]; vka_zfg_caps caps; VkCommandBuffer setup_cb; } Z;
+static int zfg_backend(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("DM_FG_BACKEND"), *d = getenv("DM_LSFG_DLL"); v = e && *e ? !strcmp(e, "zerofg") : !(d && *d); }
+    return v;
+}
+#else
+#define zfg_backend() 0
+#endif
+static int fg_ready(void) {
+#ifdef NX_ZEROFG
+    if (zfg_backend()) return Z.z != NULL;
+#endif
+    return F.chain != NULL;
+}
+
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void unavailable(const char *why, const char *a) { F.state = -1; reason(why, a); atomic_store(&g_state, -1); VRED("frame generation unavailable: %s", g_reason); }
 
@@ -92,8 +113,38 @@ static int device_ok(void) {
     return 1;
 }
 
+#ifdef NX_ZEROFG
+// ZeroFG needs Vulkan 1.3 with synchronization2, StorageImageExtendedFormats, and A2B10G10R10 storage images that can be blitted from (its working format)
+static int zfg_device_ok(void) {
+    VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13};
+    VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
+    vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
+    const char *miss = !f13.synchronization2 ? "synchronization2" : !f2.features.shaderStorageImageExtendedFormats ? "shaderStorageImageExtendedFormats" : NULL;
+    VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_A2B10G10R10_UNORM_PACK32, &fp);
+    if (!miss && (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT))) miss = "blittable A2B10G10R10 storage images";
+    if (miss) { unavailable("the GPU lacks %s", miss); return 0; }
+    // The optional fast paths ZeroFG has (INTEGRATION.md, section 2): what is enabled on this device. DM_ZFG_SUBGROUP=0 leaves the subgroup path out, DM_ZFG_COMPAT=1 every one (restart)
+    memset(&Z.caps, 0, sizeof Z.caps);
+    Z.caps.fp16 = f12.shaderFloat16;
+    VkPhysicalDeviceSubgroupProperties sg = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES, .pNext = &sg};
+    VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p13};
+    vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
+    if (f13.subgroupSizeControl && VKA_ENV("DM_ZFG_SUBGROUP", 1)) {
+        Z.caps.sg_size = sg.subgroupSize; Z.caps.sg_min = p13.minSubgroupSize; Z.caps.sg_max = p13.maxSubgroupSize;
+        Z.caps.sg_ops = (uint32_t)sg.supportedOperations; Z.caps.sg_stages = (uint32_t)sg.supportedStages;
+    }
+    VLOG("frame generation: ZeroFG fast paths offered: float16 %d, subgroups %u (%u..%u)%s", Z.caps.fp16, Z.caps.sg_size, Z.caps.sg_min, Z.caps.sg_max, VKA_ENV("DM_ZFG_COMPAT", 0) ? " (DM_ZFG_COMPAT: none used)" : "");
+    return 1;
+}
+#endif
+
 static int load(void) {
     if (F.state) return F.state > 0;
+#ifdef NX_ZEROFG
+    if (zfg_backend()) { if (!zfg_device_ok()) return 0; VLOG("frame generation: ZeroFG (no Lossless.dll needed)"); F.state = 1; return 1; }
+#endif
     if (!device_ok()) return 0;
     const char *path = getenv("DM_LSFG_DLL");
     if (!path || !*path) { unavailable("%s", "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher)"); return 0; }
@@ -110,6 +161,15 @@ static void teardown(void) {
     vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
     for (int i = 0; i < NFG; i++) if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
     lsfg_chain_free(F.chain); F.chain = NULL;
+#ifdef NX_ZEROFG
+    vka_zfg_destroy(Z.z); Z.z = NULL; Z.cnext = 0;
+    for (int i = 0; i < ZRING; i++) {
+        if (Z.ring_view[i]) vk.vkDestroyImageView(V.dev, Z.ring_view[i], NULL);
+        Z.ring_view[i] = VK_NULL_HANDLE;
+        if (Z.ring[i]) vka_tex_drop(Z.ring[i]);
+        Z.ring[i] = NULL;
+    }
+#endif
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) {
         if (F.out_view[i]) vk.vkDestroyImageView(V.dev, F.out_view[i], NULL);
         F.out_view[i] = VK_NULL_HANDLE;
@@ -162,6 +222,41 @@ static VkFormat own_fmt(const vka_img *im, int format) {
 }
 
 static int rebuild_now(VkExtent2D e, int flow);
+#ifdef NX_ZEROFG
+static VkCommandPool fg_pool(void) {
+    if (!F.pool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &F.pool); }
+    return F.pool;
+}
+// Every image the backend writes or reads is used in GENERAL layout, as the replay's are: one transition, once, as lsfg_chain.c does for its images
+static int zfg_layouts(void) {
+    if (!Z.setup_cb) {
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = fg_pool(), .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+        if (!F.pool || vk.vkAllocateCommandBuffers(V.dev, &ai, &Z.setup_cb)) { Z.setup_cb = NULL; return 0; }
+    }
+    VkCommandBuffer cb = Z.setup_cb;
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    vk.vkResetCommandBuffer(cb, 0);
+    VkResult r = vk.vkBeginCommandBuffer(cb, &bi);
+    for (int i = 0; !r && i < LSFG_MAX_GENERATIONS; i++) vka_img_barrier(cb, F.out[i]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    for (int i = 0; !r && i < ZRING; i++) vka_img_barrier(cb, Z.ring[i]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    if (!r) r = vk.vkEndCommandBuffer(cb);
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+    if (!r) { pthread_mutex_lock(&V.qmu); r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&V.qmu); if (!r && !vka_queue_idle()) r = VK_TIMEOUT; }
+    if (r) VRED("frame generation: layout setup: %d", r);
+    return !r;
+}
+static int zfg_make(VkExtent2D e) {
+    for (int i = 0; i < ZRING; i++) if (!(Z.ring[i] = out_new(e, LSFG_MAX_GENERATIONS + i, &Z.ring_view[i]))) return 0;
+    if (!zfg_layouts()) return 0;
+    for (int i = 0; i < ZCTX; i++) Z.cslot[i] = -1;
+    int compat = VKA_ENV("DM_ZFG_COMPAT", 0);
+    Z.z = vka_zfg_create(V.inst, V.pd, V.dev, vk.vkGetInstanceProcAddr, V.props.apiVersion, ZCTX, compat, &Z.caps);
+    if (!Z.z && !compat) { VLOG("frame generation: ZeroFG: the fast paths were refused, trying the portable backend"); Z.z = vka_zfg_create(V.inst, V.pd, V.dev, vk.vkGetInstanceProcAddr, V.props.apiVersion, ZCTX, 1, &Z.caps); }
+    if (!Z.z) { VRED("frame generation: ZeroFG: this device cannot run it"); return 0; }
+    if (vka_zfg_resize(Z.z, e.width, e.height, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM)) { VRED("frame generation: ZeroFG: Resize(%ux%u) failed", e.width, e.height); return 0; }
+    return 1;
+}
+#endif
 // On the present thread, which the game's thread waits for: the gates' time stands still meanwhile (vka_gate_host_stall), or a GPU wait for the game's next signal
 // ran out during the chain's 327 ms and banned its event for the rest of the run
 static int rebuild(VkExtent2D e, int flow) { vka_gate_host_stall(1); int ok = rebuild_now(e, flow); vka_gate_host_stall(0); return ok; }
@@ -169,6 +264,9 @@ static int rebuild_now(VkExtent2D e, int flow) {
     teardown();
     VkImage imgs[LSFG_MAX_GENERATIONS];
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) { if (!(F.out[i] = out_new(e, i, &F.out_view[i]))) { teardown(); return 0; } imgs[i] = F.out[i]->img; }
+#ifdef NX_ZEROFG
+    if (zfg_backend()) { uint64_t z0 = now_ns(); if (!zfg_make(e)) { teardown(); return 0; } F.ext = e; F.flow = flow; VLOG("frame generation: ZeroFG for %ux%u made in %.1f ms", e.width, e.height, (now_ns() - z0) / 1e6); return 1; }
+#endif
     uint64_t t0 = now_ns();
     F.chain = lsfg_chain_new(&F.mods, e, flow ? flow / 100.0f : 1.0f, imgs, F.out_view);
     if (!F.chain) { teardown(); return 0; }
@@ -238,6 +336,14 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
     if (mem) vk.vkFreeMemory(V.dev, mem, NULL);
 }
 
+// The image game frame `count` is copied into: the LSFG chain's input, or the ZeroFG backend's ring slot
+static VkImage lsfg_chain_input_or_ring(uint64_t count) {
+#ifdef NX_ZEROFG
+    if (zfg_backend()) return Z.ring[count % ZRING]->img;
+#endif
+    return lsfg_chain_input(F.chain, count);
+}
+
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period) {   // PEANUTS(upstream-candidate)
     settings_init();
@@ -245,7 +351,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (vka_hung()) return 0;
     int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow);
     if (!on) {
-        if (F.chain) { teardown(); VLOG("frame generation off"); }
+        if (fg_ready()) { teardown(); VLOG("frame generation off"); }
         if (F.state >= 0) { atomic_store(&g_state, 0); reason("%s", "off"); }
         vka_fps_fg(F.state < 0 ? -1 : 0, 1);
         return 0;
@@ -284,7 +390,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (wv) { static int told; if (!told++) VLOG("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu): copied in its own format",
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
     VkExtent2D e = {(uint32_t)cw, (uint32_t)ch};
-    if (!F.chain || F.ext.width != e.width || F.ext.height != e.height || F.flow != flow) {
+    if (!fg_ready() || F.ext.width != e.width || F.ext.height != e.height || F.flow != flow) {
         if (!rebuild(e, flow)) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter
@@ -326,15 +432,35 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vk.vkBeginCommandBuffer(cb, &bi);
     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
+    VkImage in_img = lsfg_chain_input_or_ring(count);
     if (wv) {   // the same rectangle as the blit (1:1, no flip), without the read in the image's format
         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {cx, cy, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {(uint32_t)cw, (uint32_t)ch, 1}};
-        vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, in_img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     } else {
         VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {cw, ch, 1}}};
-        vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+        vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, in_img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
     }
-    if (warm) lsfg_chain_shared(F.chain, cb, count);
-    for (size_t g = 0; g < ng; g++) lsfg_chain_generate(F.chain, cb, count, ng, g);
+#ifdef NX_ZEROFG
+    if (zfg_backend()) {   // ng > 0 only after a warm-up (count >= 1): the pair is the previous game frame and this one, kept in the ring
+        if (ng) {
+            vka_img *pa = Z.ring[(count + ZRING - 1) % ZRING], *pb = Z.ring[count % ZRING];
+            size_t g = 0;
+            for (; g < ng; g++) {
+                uint32_t ctx = Z.cnext++ % ZCTX;   // a context is not reused until the submission that last used it is done (ZeroFG INTEGRATION.md, section 4)
+                int ps = Z.cslot[ctx];
+                if (ps >= 0 && (unsigned)ps != k) vk.vkWaitForFences(V.dev, 1, &F.fr[ps].fence, VK_TRUE, UINT64_MAX);
+                Z.cslot[ctx] = (int)k;
+                if (vka_zfg_interpolate(Z.z, cb, ctx, pa->img, Z.ring_view[(count + ZRING - 1) % ZRING], count, pb->img, Z.ring_view[count % ZRING], count + 1,
+                                        F.out[g]->img, F.out_view[g], F.out[g]->usage, F.ext.width, F.ext.height, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, (float)(g + 1) / (float)(ng + 1))) break;
+            }
+            if (g < ng) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation: ZeroFG Interpolate failed (phase %zu of %zu)", g + 1, ng); ng = 0; }
+        }
+    } else
+#endif
+    {
+        if (warm) lsfg_chain_shared(F.chain, cb, count);
+        for (size_t g = 0; g < ng; g++) lsfg_chain_generate(F.chain, cb, count, ng, g);
+    }
     vka_barrier(cb);   // the outputs for the presents after this
     vk.vkEndCommandBuffer(cb);
     VkPipelineStageFlags st = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -353,7 +479,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     }
     { static int last, left; int d = VKA_ENV("DM_LSFG_DUMP", 0);   // (see fg_dump)
       if (d != last) { last = d; left = d > 0 ? d : 0; }
-      if (left > 0 && ng) { left--; fg_dump(k, count, ng); } }
+      if (left > 0 && ng && F.chain) { left--; fg_dump(k, count, ng); } }
     for (size_t g = 0; g < ng; g++) gen[g] = F.out[g];
     F.prev_ng = ng;   // PEANUTS(upstream-candidate)
     double interval = po.interval;
